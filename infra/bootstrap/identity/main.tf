@@ -48,7 +48,7 @@ resource "azuread_application_federated_identity_credential" "main" {
   description    = "Workflows running on the main branch (e.g. drift-check plan)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:ref:refs/heads/main"
+  subject        = "${var.github_subject_prefix}:ref:refs/heads/main"
 }
 
 resource "azuread_application_federated_identity_credential" "pull_request" {
@@ -57,7 +57,7 @@ resource "azuread_application_federated_identity_credential" "pull_request" {
   description    = "terraform plan on pull requests (fork PRs get no OIDC token at all)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:pull_request"
+  subject        = "${var.github_subject_prefix}:pull_request"
 }
 
 resource "azurerm_role_assignment" "plan_reader" {
@@ -114,7 +114,7 @@ resource "azuread_application_federated_identity_credential" "production" {
   description    = "Only jobs that declare `environment: production` (required reviewer)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:environment:production"
+  subject        = "${var.github_subject_prefix}:environment:production"
 }
 
 # Manage resources in the app RG only. Contributor can't grant roles or assign policy.

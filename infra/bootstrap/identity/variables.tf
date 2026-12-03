@@ -1,7 +1,11 @@
-variable "github_repository" {
-  description = "owner/name of the GitHub repo whose workflows may log in."
+variable "github_subject_prefix" {
+  # GitHub's immutable subject: owner and repo with their numeric IDs, so a deleted
+  # and re-created (or renamed and re-registered) repo with the same name can't
+  # inherit this trust. Read it with:
+  #   gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+  description = "Start of the OIDC subject claim of the GitHub repo whose workflows may log in."
   type        = string
-  default     = "dacc9/rust-todo-azure"
+  default     = "repo:dacc9@68787889/rust-todo-azure@1482281774"
 }
 
 variable "resource_group_name" {

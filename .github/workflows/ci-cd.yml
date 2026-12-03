@@ -131,6 +131,7 @@ jobs:
       - name: Audit backend
         run: cargo audit --file backend/Cargo.lock
       - name: Audit frontend
+        if: ${{ !cancelled() }} # still report this lockfile when the backend audit fails
         run: cargo audit --file frontend/Cargo.lock
 
   iac:

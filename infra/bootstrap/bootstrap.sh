@@ -72,6 +72,12 @@ resource_group_name  = "$STATE_RG"
 storage_account_name = "$SA"
 EOF
 
+IDENTITY_TFVARS="$(dirname "$0")/identity/terraform.tfvars"
+cat > "$IDENTITY_TFVARS" <<EOF
+# Written by infra/bootstrap/bootstrap.sh.
+state_storage_account_name = "$SA"
+EOF
+
 echo
-echo "Done. Wrote $BACKEND_HCL"
-echo "Next: cd infra/envs/dev && terraform init -backend-config=backend.hcl"
+echo "Done. Wrote $BACKEND_HCL and $IDENTITY_TFVARS"
+echo "Next (Phase 2): cd infra/bootstrap/identity && terraform init -backend-config=../../envs/dev/backend.hcl && terraform apply"

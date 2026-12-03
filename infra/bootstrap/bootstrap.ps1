@@ -68,6 +68,12 @@ resource_group_name  = "$StateRg"
 storage_account_name = "$Sa"
 "@ | Set-Content -Path $BackendHcl -Encoding utf8NoBOM
 
+$IdentityTfvars = Join-Path $PSScriptRoot 'identity/terraform.tfvars'
+@"
+# Written by infra/bootstrap/bootstrap.ps1.
+state_storage_account_name = "$Sa"
+"@ | Set-Content -Path $IdentityTfvars -Encoding utf8NoBOM
+
 Write-Host ''
-Write-Host "Done. Wrote $BackendHcl"
-Write-Host 'Next: cd infra/envs/dev; terraform init -backend-config=backend.hcl'
+Write-Host "Done. Wrote $BackendHcl and $IdentityTfvars"
+Write-Host 'Next (Phase 2): cd infra/bootstrap/identity; terraform init -backend-config=../../envs/dev/backend.hcl; terraform apply'

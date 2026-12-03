@@ -1,0 +1,180 @@
+# GitHub Actions -> Azure with OIDC workload identity federation.
+# No client secret exists anywhere: GitHub issues a short-lived signed token per job,
+# Entra checks its issuer + subject against the federated credentials below and
+# returns an Azure token that expires within the hour. Nothing to leak or rotate.
+#
+# Two identities, so write access requires the manual approval gate:
+#   plan   <- main branch, pull requests      read-only (terraform plan)
+#   deploy <- `production` environment only   write (terraform apply, deploy)
+# A PR can change its own workflow file, so whatever the pull_request subject can do,
+# any PR author can do. Keeping that identity read-only is what makes the
+# `production` environment's required reviewer a real control.
+
+data "azuread_client_config" "current" {}
+data "azurerm_subscription" "current" {}
+
+data "azurerm_resource_group" "app" {
+  name = var.resource_group_name
+}
+
+data "azurerm_storage_account" "state" {
+  name                = var.state_storage_account_name
+  resource_group_name = var.state_resource_group_name
+}
+
+locals {
+  issuer   = "https://token.actions.githubusercontent.com"
+  audience = ["api://AzureADTokenExchange"] # the audience azure/login requests
+  owners   = [data.azuread_client_config.current.object_id]
+  # Data-plane roles are scoped to the one blob container that holds state.
+  state_container_scope = "${data.azurerm_storage_account.state.id}/blobServices/default/containers/tfstate"
+}
+
+# --- plan identity (read-only) ---------------------------------------------
+
+resource "azuread_application" "plan" {
+  display_name = "gh-rust-todo-azure-plan"
+  owners       = local.owners
+}
+
+resource "azuread_service_principal" "plan" {
+  client_id = azuread_application.plan.client_id
+  owners    = local.owners
+}
+
+resource "azuread_application_federated_identity_credential" "main" {
+  application_id = azuread_application.plan.id
+  display_name   = "github-main"
+  description    = "Workflows running on the main branch (e.g. drift-check plan)"
+  issuer         = local.issuer
+  audiences      = local.audience
+  subject        = "repo:${var.github_repository}:ref:refs/heads/main"
+}
+
+resource "azuread_application_federated_identity_credential" "pull_request" {
+  application_id = azuread_application.plan.id
+  display_name   = "github-pull-request"
+  description    = "terraform plan on pull requests (fork PRs get no OIDC token at all)"
+  issuer         = local.issuer
+  audiences      = local.audience
+  subject        = "repo:${var.github_repository}:pull_request"
+}
+
+resource "azurerm_role_assignment" "plan_reader" {
+  scope                = data.azurerm_resource_group.app.id
+  role_definition_name = "Reader"
+  principal_id         = azuread_service_principal.plan.object_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Reader is missing one action terraform needs to refresh azurerm_container_app.
+# It returns secret *definitions*; ours are Key Vault references, so no values.
+resource "azurerm_role_definition" "plan_extra" {
+  name        = "rusttodo-plan-container-app-read"
+  scope       = data.azurerm_resource_group.app.id
+  description = "Lets terraform plan read Container App secret definitions (Key Vault references only)."
+
+  permissions {
+    actions = ["Microsoft.App/containerApps/listSecrets/action"]
+  }
+
+  assignable_scopes = [data.azurerm_resource_group.app.id]
+}
+
+resource "azurerm_role_assignment" "plan_extra" {
+  scope              = data.azurerm_resource_group.app.id
+  role_definition_id = azurerm_role_definition.plan_extra.role_definition_resource_id
+  principal_id       = azuread_service_principal.plan.object_id
+  principal_type     = "ServicePrincipal"
+}
+
+# Read state only. PR plans run with -lock=false because taking the lock is a write.
+resource "azurerm_role_assignment" "plan_state" {
+  scope                = local.state_container_scope
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = azuread_service_principal.plan.object_id
+  principal_type       = "ServicePrincipal"
+}
+
+# --- deploy identity (write, behind the production environment) ------------
+
+resource "azuread_application" "deploy" {
+  display_name = "gh-rust-todo-azure-deploy"
+  owners       = local.owners
+}
+
+resource "azuread_service_principal" "deploy" {
+  client_id = azuread_application.deploy.client_id
+  owners    = local.owners
+}
+
+resource "azuread_application_federated_identity_credential" "production" {
+  application_id = azuread_application.deploy.id
+  display_name   = "github-env-production"
+  description    = "Only jobs that declare `environment: production` (required reviewer)"
+  issuer         = local.issuer
+  audiences      = local.audience
+  subject        = "repo:${var.github_repository}:environment:production"
+}
+
+# Manage resources in the app RG only. Contributor can't grant roles or assign policy.
+resource "azurerm_role_assignment" "deploy_contributor" {
+  scope                = data.azurerm_resource_group.app.id
+  role_definition_name = "Contributor"
+  principal_id         = azuread_service_principal.deploy.object_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Terraform creates the policy assignments in envs/dev.
+resource "azurerm_role_assignment" "deploy_policy" {
+  scope                = data.azurerm_resource_group.app.id
+  role_definition_name = "Resource Policy Contributor"
+  principal_id         = azuread_service_principal.deploy.object_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Terraform also grants the app's managed identity "Key Vault Secrets User" (and you
+# "Key Vault Secrets Officer"). Granting roles is normally Owner-level, so this uses
+# RBAC Administrator with a condition: it can create/delete assignments of those two
+# roles only. It can't make itself or anyone else Owner or Contributor.
+locals {
+  kv_secrets_user    = "4633458b-17de-408a-b874-0445c86b69e6"
+  kv_secrets_officer = "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
+  allowed_roles      = "${local.kv_secrets_user}, ${local.kv_secrets_officer}"
+}
+
+resource "azurerm_role_assignment" "deploy_rbac_admin" {
+  scope                = data.azurerm_resource_group.app.id
+  role_definition_name = "Role Based Access Control Administrator"
+  principal_id         = azuread_service_principal.deploy.object_id
+  principal_type       = "ServicePrincipal"
+  condition_version    = "2.0"
+  condition            = <<-EOT
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})
+     )
+     OR
+     (
+      @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.allowed_roles}}
+     )
+    )
+    AND
+    (
+     (
+      !(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})
+     )
+     OR
+     (
+      @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${local.allowed_roles}}
+     )
+    )
+  EOT
+}
+
+resource "azurerm_role_assignment" "deploy_state" {
+  scope                = local.state_container_scope
+  role_definition_name = "Storage Blob Data Contributor" # write state + take the lock
+  principal_id         = azuread_service_principal.deploy.object_id
+  principal_type       = "ServicePrincipal"
+}

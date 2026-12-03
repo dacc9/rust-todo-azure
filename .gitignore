@@ -1,0 +1,37 @@
+# Rust
+target/
+/frontend/dist
+*.pdb
+
+# Local env / secrets — never commit
+.env
+*.env
+!.env.example
+*.pem
+*.key
+
+# Terraform — state can contain secrets; plans contain resolved values
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+*.auto.tfvars
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Scanner output
+*.sarif
+sbom*.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+CLAUDE.md

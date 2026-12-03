@@ -65,10 +65,10 @@ pub fn todo_list(props: &TodoListProps) -> Html {
     };
 
     let make_toggle = |todos: UseStateHandle<Vec<Todo>>,
-                        error: UseStateHandle<Option<String>>,
-                        token: String,
-                        id: String,
-                        done: bool| {
+                       error: UseStateHandle<Option<String>>,
+                       token: String,
+                       id: String,
+                       done: bool| {
         Callback::from(move |_: Event| {
             let todos = todos.clone();
             let error = error.clone();
@@ -97,9 +97,9 @@ pub fn todo_list(props: &TodoListProps) -> Html {
     };
 
     let make_delete = |todos: UseStateHandle<Vec<Todo>>,
-                        error: UseStateHandle<Option<String>>,
-                        token: String,
-                        id: String| {
+                       error: UseStateHandle<Option<String>>,
+                       token: String,
+                       id: String| {
         Callback::from(move |_: MouseEvent| {
             let todos = todos.clone();
             let error = error.clone();

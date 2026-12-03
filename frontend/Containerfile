@@ -1,13 +1,43 @@
-FROM docker.io/library/rust:1-bookworm AS builder
+# --- build -------------------------------------------------------------------
+FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 RUN rustup target add wasm32-unknown-unknown
-RUN curl -sSfL https://github.com/trunk-rs/trunk/releases/latest/download/trunk-x86_64-unknown-linux-gnu.tar.gz \
-    | tar -xz -C /usr/local/bin
+
+# Build tools, pinned and verified:
+# - trunk: exact release, SHA-256 checked by ADD (was `curl .../latest | tar`)
+# - wasm-bindgen-cli: built from crates.io at the version Cargo.lock uses, instead
+#   of trunk downloading an unverified binary at build time.
+# - wasm-opt (binaryen): from Debian's signed apt repository, same reason.
+# --offline below makes any other download attempt fail the build.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends binaryen \
+    && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f \
+    https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz /tmp/trunk.tar.gz
+RUN tar -xzf /tmp/trunk.tar.gz -C /usr/local/bin && rm /tmp/trunk.tar.gz \
+    && cargo install --locked wasm-bindgen-cli --version 0.2.126
+
 WORKDIR /app
 COPY Cargo.toml Cargo.lock Trunk.toml index.html ./
 COPY src ./src
-RUN trunk build --release
+RUN trunk build --release --offline --locked
 
-FROM docker.io/library/nginx:alpine
+# --- runtime -----------------------------------------------------------------
+# nginx-unprivileged: runs as UID 101 and listens on 8080, since non-root can't
+# bind to ports below 1024.
+FROM docker.io/nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+# Even the latest base image can lag behind Alpine's security fixes (Trivy found
+# fixable HIGH/CRITICAL CVEs in openssl, curl, expat...). Apply them at build time;
+# apk verifies every package's signature. Root only for this step.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-EXPOSE 80
+# The image runs envsubst on templates at startup, so one image works locally
+# (backend:3000 in compose) and on Container Apps (http://backend).
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+ENV BACKEND_URL=http://backend:3000
+
+USER 101
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget -q --spider http://127.0.0.1:8080/ || exit 1

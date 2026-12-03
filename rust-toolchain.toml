@@ -1,0 +1,7 @@
+# Same Rust version as the builder images, so CI and the containers compile with
+# the same compiler. rustup installs this automatically on the first cargo call.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

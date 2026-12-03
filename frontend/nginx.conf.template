@@ -1,0 +1,25 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off; # don't advertise the nginx version
+
+    # Defence in depth for the browser:
+    add_header X-Content-Type-Options "nosniff" always;            # no MIME sniffing
+    add_header Referrer-Policy "no-referrer" always;               # don't leak URLs to other sites
+    add_header Content-Security-Policy "frame-ancestors 'none'" always; # no clickjacking via iframes
+
+    location /api/ {
+        # ${BACKEND_URL} is filled in by envsubst when the container starts.
+        proxy_pass ${BACKEND_URL}/api/;
+        # Host is left at nginx's default (the backend's name): Container Apps routes
+        # internal traffic by Host, so forwarding the public host would loop back here.
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

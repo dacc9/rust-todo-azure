@@ -1,12 +1,13 @@
 services:
   db:
-    image: docker.io/library/postgres:16
+    # Same major version as production (Neon runs Postgres 18).
+    image: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-todo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-todo}
       POSTGRES_DB: ${POSTGRES_DB:-todo}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      - db-data:/var/lib/postgresql # Postgres 18 images keep data under a versioned subdir here
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-todo}"]
       interval: 5s
@@ -32,10 +33,12 @@ services:
     build:
       context: frontend
       dockerfile: Containerfile
+    environment:
+      BACKEND_URL: http://backend:3000
     depends_on:
       - backend
     ports:
-      - "8080:80"
+      - "8080:8080"
 
 volumes:
   db-data:

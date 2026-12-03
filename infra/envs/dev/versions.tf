@@ -23,7 +23,13 @@ terraform {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      # Purge protection forbids purging, so don't try: destroy leaves the vault
+      # soft-deleted for 7 days (see docs/runbook-teardown.md).
+      purge_soft_delete_on_destroy = false
+    }
+  }
 
   # The CI identity only has rights on one resource group, so it can't register
   # resource providers at subscription level. bootstrap.sh registers them once instead.

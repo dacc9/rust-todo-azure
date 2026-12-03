@@ -137,10 +137,22 @@ resource "azurerm_role_assignment" "deploy_policy" {
 # "Key Vault Secrets Officer"). Granting roles is normally Owner-level, so this uses
 # RBAC Administrator with a condition: it can create/delete assignments of those two
 # roles only. It can't make itself or anyone else Owner or Contributor.
+data "azurerm_role_definition" "kv_secrets_user" {
+  name  = "Key Vault Secrets User"
+  scope = data.azurerm_resource_group.app.id
+}
+
+data "azurerm_role_definition" "kv_secrets_officer" {
+  name  = "Key Vault Secrets Officer"
+  scope = data.azurerm_resource_group.app.id
+}
+
 locals {
-  kv_secrets_user    = "4633458b-17de-408a-b874-0445c86b69e6"
-  kv_secrets_officer = "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
-  allowed_roles      = "${local.kv_secrets_user}, ${local.kv_secrets_officer}"
+  # Looked up by name instead of hardcoding the built-in role GUIDs.
+  allowed_roles = join(", ", [
+    data.azurerm_role_definition.kv_secrets_user.role_definition_id,
+    data.azurerm_role_definition.kv_secrets_officer.role_definition_id,
+  ])
 }
 
 resource "azurerm_role_assignment" "deploy_rbac_admin" {

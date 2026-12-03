@@ -5,14 +5,17 @@ use uuid::Uuid;
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct User {
     pub id: Uuid,
+    #[expect(dead_code, reason = "mirrors the users row loaded by SELECT *")]
     pub username: String,
     pub password_hash: String,
+    #[expect(dead_code, reason = "mirrors the users row loaded by SELECT *")]
     pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Todo {
     pub id: Uuid,
+    #[expect(dead_code, reason = "mirrors the todos row loaded by SELECT *")]
     pub user_id: Uuid,
     pub title: String,
     pub done: bool,

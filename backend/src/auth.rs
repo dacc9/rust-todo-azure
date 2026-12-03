@@ -42,7 +42,7 @@ pub fn create_jwt(user_id: Uuid, secret: &str) -> Result<String, AppError> {
     encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).map_err(|_| AppError::Jwt)?,
     )
     .map_err(|_| AppError::Jwt)
 }
@@ -50,7 +50,7 @@ pub fn create_jwt(user_id: Uuid, secret: &str) -> Result<String, AppError> {
 fn decode_jwt(token: &str, secret: &str) -> Result<Uuid, AppError> {
     let data = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(secret.as_bytes()),
+        &DecodingKey::from_secret(secret.as_bytes()).map_err(|_| AppError::Unauthorized)?,
         &Validation::new(Algorithm::HS256),
     )
     .map_err(|_| AppError::Unauthorized)?;

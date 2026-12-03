@@ -107,6 +107,7 @@ resource "azurerm_container_app" "backend" {
   container_app_environment_id = azurerm_container_app_environment.this.id
   resource_group_name          = var.resource_group_name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure sets this anyway; without it every plan shows drift
   tags                         = var.tags
 
   identity {
@@ -200,6 +201,7 @@ resource "azurerm_container_app" "frontend" {
   container_app_environment_id = azurerm_container_app_environment.this.id
   resource_group_name          = var.resource_group_name
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure sets this anyway; without it every plan shows drift
   tags                         = var.tags
 
   ingress {

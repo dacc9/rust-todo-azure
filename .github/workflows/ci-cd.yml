@@ -1,0 +1,393 @@
+name: ci-cd
+
+# PRs run every gate (+ terraform plan as a PR comment). Pushes to main run the
+# gates again, then publish signed images and deploy behind the `production`
+# environment's required reviewer. No pull_request_target anywhere: it runs PR
+# code with secrets and a write token.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+# Deny everything by default; each job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A new push to a PR cancels the stale run. Runs on main are never cancelled
+  # half-way through a deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # Explicit `bash` = `bash -eo pipefail`. The implicit default is only `bash -e`,
+    # so `terraform plan | tee plan.txt` would pass even when the plan fails.
+    shell: bash
+
+env:
+  TF_VERSION: 1.17.3
+  TF_DIR: infra/envs/dev
+  # Terraform's azurerm provider + backend log in with the job's GitHub OIDC token.
+  ARM_USE_OIDC: "true"
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  # ---------------------------------------------------------------- gates ----
+
+  test:
+    name: test (fmt, clippy, unit tests)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # don't leave the token in .git/config for later steps
+      # rust-toolchain.toml pins the compiler; rustup installs it on first use.
+      - name: Backend
+        working-directory: backend
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Frontend
+        working-directory: frontend
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+
+  secrets:
+    name: secrets (betterleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the whole history: a secret deleted later is still leaked
+          persist-credentials: false
+      # Betterleaks: gitleaks' successor by its original author. The pinned hash was
+      # checked once against the release's Sigstore-signed checksums.txt.
+      - name: Install betterleaks 1.10.1
+        run: >
+          .github/scripts/install-tool.sh
+          https://github.com/betterleaks/betterleaks/releases/download/v1.10.1/betterleaks_1.10.1_linux_x64.tar.gz
+          c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e betterleaks
+      - name: Scan git history
+        # --redact keeps any found secret out of the job log and the SARIF.
+        # Triaged false positives are listed by fingerprint in .betterleaksignore.
+        run: betterleaks git --redact --exit-code 1 --report-format sarif --report-path betterleaks.sarif .
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && hashFiles('betterleaks.sarif') != ''
+        with:
+          sarif_file: betterleaks.sarif
+          category: betterleaks
+
+  codeql:
+    name: sast (codeql ${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+      actions: read # CodeQL reads workflow run metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        # rust = the app; actions = the workflows themselves (injection, excessive permissions...)
+        language: [rust, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      # Results go to code scanning; the ruleset on main blocks merges on new
+      # high/critical alerts, so this job itself doesn't need to fail.
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  sca:
+    name: sca (cargo-audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Built from crates.io (checksummed) at a pinned version.
+      - name: Install cargo-audit 0.23.0
+        run: cargo install --locked cargo-audit --version 0.23.0
+      # Fails on any dependency with a RustSec vulnerability advisory.
+      # Unmaintained/yanked crates are reported as warnings without failing.
+      - name: Audit backend
+        run: cargo audit --file backend/Cargo.lock
+      - name: Audit frontend
+        run: cargo audit --file frontend/Cargo.lock
+
+  iac:
+    name: iac (terraform fmt/validate, checkov)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload checkov SARIF
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: terraform fmt + validate
+        run: |
+          terraform fmt -check -recursive infra
+          for dir in infra/envs/dev infra/bootstrap/identity; do
+            terraform -chdir="$dir" init -backend=false -input=false >/dev/null
+            terraform -chdir="$dir" validate
+          done
+      - name: Install checkov 3.4.14
+        run: pipx install checkov==3.4.14
+      - name: checkov (SARIF for code scanning)
+        run: checkov -d infra --framework terraform -o sarif --output-file-path checkov --soft-fail
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: checkov/results_sarif.sarif
+          category: checkov
+      # Gate: any failed check fails the job. Accepted exceptions live next to the
+      # resource as `#checkov:skip=ID:reason`, so they're reviewed in the diff.
+      - name: checkov (gate)
+        run: checkov -d infra --framework terraform --compact
+
+  container:
+    name: container (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload trivy SARIF
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend]
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every .trivyignore entry is justified
+        run: .github/scripts/check-trivyignore.sh
+      - name: Install trivy 0.77.0
+        run: >
+          .github/scripts/install-tool.sh
+          https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 trivy
+      - name: Build
+        run: docker build -f "$SERVICE/Containerfile" -t "scan/$SERVICE:$GITHUB_SHA" "$SERVICE"
+      - name: Trivy (SARIF for code scanning)
+        run: >
+          trivy image --format sarif --output trivy.sarif
+          --ignorefile .trivyignore "scan/$SERVICE:$GITHUB_SHA"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.service }}
+      # Gate. --ignore-unfixed: a CVE with no fixed version can't be fixed by
+      # rebuilding, so it would only block every PR; it stays visible in SARIF.
+      - name: Trivy (gate on HIGH/CRITICAL)
+        run: >
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          --ignorefile .trivyignore "scan/$SERVICE:$GITHUB_SHA"
+
+  terraform-plan:
+    name: terraform plan
+    # Fork PRs get no OIDC token or secrets, so they skip this (by design).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # request the OIDC token for Azure login
+      pull-requests: write # post the plan as a PR comment
+    env:
+      # Repo-level variable = the read-only *plan* identity.
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      TF_VAR_secrets_officer_object_id: ${{ vars.SECRETS_OFFICER_OBJECT_ID }}
+      TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -backend-config=backend.hcl
+      # -lock=false: taking the state lock is a write, and this identity is
+      # read-only. Worst case is a stale plan, never a corrupted state.
+      - name: terraform plan
+        run: |
+          terraform -chdir="$TF_DIR" plan -input=false -lock=false -no-color 2>&1 | tee plan.txt
+      - name: Plan to job summary (what the production approver will see)
+        if: always() && hashFiles('plan.txt') != ''
+        run: |
+          { echo '### terraform plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Plan to PR comment
+        if: always() && github.event_name == 'pull_request' && hashFiles('plan.txt') != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan -->';
+            const plan = fs.readFileSync('plan.txt', 'utf8').slice(-60000);
+            const body = `${marker}\n### terraform plan (\`${process.env.TF_DIR}\`)\n\`\`\`\n${plan}\n\`\`\``;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  # ------------------------------------------------------- release (main) ----
+
+  publish:
+    name: publish (${{ matrix.service }})
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, secrets, codeql, sca, iac, container, terraform-plan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # cosign keyless signing (Sigstore Fulcio cert bound to this workflow)
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install trivy 0.77.0, syft 1.57.2, cosign 3.1.6
+        run: |
+          .github/scripts/install-tool.sh https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 trivy
+          .github/scripts/install-tool.sh https://github.com/anchore/syft/releases/download/v1.57.2/syft_1.57.2_linux_amd64.tar.gz ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b syft
+          .github/scripts/install-tool.sh https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 cosign
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # short-lived, scoped to this run
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # This job rebuilds instead of reusing the PR job's image, so PR jobs never
+      # hold packages:write. The image is scanned again right before it's pushed.
+      - name: Build
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/$SERVICE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build -f "$SERVICE/Containerfile" -t "$IMAGE:$GITHUB_SHA" "$SERVICE"
+      - name: Trivy gate on the exact image being published
+        run: trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile .trivyignore "$IMAGE:$GITHUB_SHA"
+      - name: Push
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          # Everything after this refers to the digest, never the mutable tag.
+          REF="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          echo "REF=$REF" >> "$GITHUB_ENV"
+          echo "Published \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: SBOM (SPDX)
+        run: syft "$REF" -o "spdx-json=sbom-$SERVICE.spdx.json"
+      - name: Sign image and attach SBOM attestation (keyless)
+        # No signing key exists: the certificate says "built by this repo's
+        # ci-cd.yml on refs/heads/main", and is logged in the public Rekor log.
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type spdxjson --predicate "sbom-$SERVICE.spdx.json" "$REF"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.service }}
+          path: sbom-${{ matrix.service }}.spdx.json
+
+  deploy:
+    name: deploy (production)
+    needs: [publish]
+    runs-on: ubuntu-latest
+    # Required reviewer on this environment = manual approval. It's also the only
+    # place the write-capable deploy identity can be used (federated credential
+    # subject is environment:production).
+    environment:
+      name: production
+      url: ${{ steps.smoke.outputs.url }}
+    concurrency:
+      group: production # one deploy at a time, queued rather than cancelled
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # OIDC token for the Azure deploy identity
+      packages: read # resolve tags + read signatures from ghcr.io
+    env:
+      # Environment-level variable overrides the repo one = the *deploy* identity.
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      TF_VAR_secrets_officer_object_id: ${{ vars.SECRETS_OFFICER_OBJECT_ID }}
+      TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
+      RG: rg-rusttodo-dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Install cosign 3.1.6
+        run: .github/scripts/install-tool.sh https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 cosign
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # Deploy only what this pipeline built and signed on main: the signature must
+      # come from this exact workflow file on refs/heads/main via GitHub's OIDC.
+      - name: Resolve digests and verify signatures
+        run: |
+          for svc in backend frontend; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$svc"
+            digest="$(docker buildx imagetools inspect "$image:$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)"
+            cosign verify "$image@$digest" \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci-cd.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            echo "TF_VAR_${svc}_image=$image@$digest" >> "$GITHUB_ENV"
+            echo "verified $image@$digest"
+          done
+      - name: terraform apply
+        # The approval to run this job is the approval of the plan shown in this
+        # run's terraform-plan summary. Images only matter on first creation;
+        # after that Terraform ignores them and the step below rolls them out.
+        run: |
+          terraform -chdir="$TF_DIR" init -input=false -backend-config=backend.hcl
+          terraform -chdir="$TF_DIR" apply -input=false -auto-approve
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Roll out the verified images
+        run: |
+          az containerapp update -g "$RG" -n backend  --image "$TF_VAR_backend_image"  -o none
+          az containerapp update -g "$RG" -n frontend --image "$TF_VAR_frontend_image" -o none
+      - name: Smoke test
+        id: smoke
+        # Apps scale to zero, so the first request includes a cold start: retry.
+        run: |
+          url="$(terraform -chdir="$TF_DIR" output -raw frontend_url)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          curl -fsS -o /dev/null --retry 12 --retry-delay 10 --retry-all-errors "$url/"
+          # 401 proves the whole path: frontend -> nginx proxy -> backend -> auth.
+          code="$(curl -s -o /dev/null -w '%{http_code}' --retry 12 --retry-delay 10 --retry-all-errors "$url/api/todos")"
+          echo "GET /api/todos -> $code"
+          test "$code" = 401

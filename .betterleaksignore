@@ -1,0 +1,13 @@
+# Triaged secret-scanner findings. Each entry is one finding's fingerprint
+# (commit:file:rule:line), so it never hides a NEW secret in the same file.
+# Every entry needs a reason above it. Reviewed 2026-12-03.
+
+# Local-development placeholder (todo:todo on localhost), the same throwaway
+# value compose.yaml uses for its local Postgres. Not used in any deployed environment.
+c5743544e7a5dcd7c8508461ce5f254745b7aa8f:backend/.env.example:generic-credential-uri:1
+
+# Public GUIDs of Azure's built-in "Key Vault Secrets User" / "Key Vault Secrets
+# Officer" roles (identical in every tenant, documented by Microsoft). The code
+# now looks them up by name instead.
+f48e64b9b254923a75874ccbfe83c6de4c92dce8:infra/bootstrap/identity/main.tf:generic-api-key:141
+f48e64b9b254923a75874ccbfe83c6de4c92dce8:infra/bootstrap/identity/main.tf:generic-api-key:142

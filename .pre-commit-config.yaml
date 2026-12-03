@@ -1,0 +1,30 @@
+# Local first line of defence: `pipx install pre-commit && pre-commit install`.
+# Catches a secret before it's ever committed, which matters because removing it
+# afterwards means rewriting history AND rotating it. CI runs betterleaks again
+# because hooks can be skipped (git commit --no-verify).
+repos:
+  - repo: https://github.com/betterleaks/betterleaks
+    rev: v1.10.1
+    hooks:
+      - id: betterleaks # scans only the staged changes
+
+  - repo: local
+    hooks:
+      - id: terraform-fmt
+        name: terraform fmt
+        entry: terraform fmt -check -recursive infra
+        language: system
+        files: \.tf$
+        pass_filenames: false
+      - id: cargo-fmt-backend
+        name: cargo fmt (backend)
+        entry: cargo fmt --manifest-path backend/Cargo.toml --check
+        language: system
+        files: ^backend/.*\.rs$
+        pass_filenames: false
+      - id: cargo-fmt-frontend
+        name: cargo fmt (frontend)
+        entry: cargo fmt --manifest-path frontend/Cargo.toml --check
+        language: system
+        files: ^frontend/.*\.rs$
+        pass_filenames: false

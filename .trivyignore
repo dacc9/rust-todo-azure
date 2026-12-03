@@ -1,0 +1,8 @@
+# Accepted container findings. Each entry MUST have a comment directly above it
+# (enforced in CI by .github/scripts/check-trivyignore.sh), e.g.:
+#
+#   # Not exploitable: the vulnerable function is in libfoo's CLI, which we never call.
+#   # Fixed upstream in 1.2.3; remove once the base image ships it. Reviewed 2026-12-03.
+#   CVE-2026-12345
+#
+# No entries yet.

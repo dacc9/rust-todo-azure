@@ -15,8 +15,8 @@ terraform output -raw gh_variable_commands
 
 | Identity | Federated credential subject | Roles (all scoped as narrowly as possible) |
 |---|---|---|
-| `gh-rust-todo-azure-plan` | `repo:<repo>:ref:refs/heads/main`<br>`repo:<repo>:pull_request` | Reader + `listSecrets` on the app RG; Storage Blob Data Reader on the state container |
-| `gh-rust-todo-azure-deploy` | `repo:<repo>:environment:production` | Contributor, Resource Policy Contributor, RBAC Administrator *limited by condition to the two Key Vault secret roles* on the app RG; Storage Blob Data Contributor on the state container |
+| `gh-rust-todo-azure-plan` | `<subject prefix>:ref:refs/heads/main`<br>`<subject prefix>:pull_request` | Reader + `listSecrets` on the app RG; Storage Blob Data Reader on the state container |
+| `gh-rust-todo-azure-deploy` | `<subject prefix>:environment:production` | Contributor, Resource Policy Contributor, RBAC Administrator *limited by condition to the two Key Vault secret roles* on the app RG; Storage Blob Data Contributor on the state container |
 
 No client secrets exist. GitHub mints a short-lived OIDC token per job; Entra only accepts it if the
 issuer and subject match a credential above.

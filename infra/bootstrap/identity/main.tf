@@ -43,21 +43,23 @@ resource "azuread_service_principal" "plan" {
 }
 
 resource "azuread_application_federated_identity_credential" "main" {
+  #checkov:skip=CKV_AZURE_249: false positive; checkov 3.4.14 regex expects repo:OWNER/NAME and rejects GitHub's immutable repo:OWNER@ID/NAME@ID format. The subject is exact (no wildcards) and pinned to IDs.
   application_id = azuread_application.plan.id
   display_name   = "github-main"
   description    = "Workflows running on the main branch (e.g. drift-check plan)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:ref:refs/heads/main"
+  subject        = "${var.github_subject_prefix}:ref:refs/heads/main"
 }
 
 resource "azuread_application_federated_identity_credential" "pull_request" {
+  #checkov:skip=CKV_AZURE_249: false positive; checkov 3.4.14 regex expects repo:OWNER/NAME and rejects GitHub's immutable repo:OWNER@ID/NAME@ID format. The subject is exact (no wildcards) and pinned to IDs.
   application_id = azuread_application.plan.id
   display_name   = "github-pull-request"
   description    = "terraform plan on pull requests (fork PRs get no OIDC token at all)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:pull_request"
+  subject        = "${var.github_subject_prefix}:pull_request"
 }
 
 resource "azurerm_role_assignment" "plan_reader" {
@@ -109,12 +111,13 @@ resource "azuread_service_principal" "deploy" {
 }
 
 resource "azuread_application_federated_identity_credential" "production" {
+  #checkov:skip=CKV_AZURE_249: false positive; checkov 3.4.14 regex expects repo:OWNER/NAME and rejects GitHub's immutable repo:OWNER@ID/NAME@ID format. The subject is exact (no wildcards) and pinned to IDs.
   application_id = azuread_application.deploy.id
   display_name   = "github-env-production"
   description    = "Only jobs that declare `environment: production` (required reviewer)"
   issuer         = local.issuer
   audiences      = local.audience
-  subject        = "repo:${var.github_repository}:environment:production"
+  subject        = "${var.github_subject_prefix}:environment:production"
 }
 
 # Manage resources in the app RG only. Contributor can't grant roles or assign policy.

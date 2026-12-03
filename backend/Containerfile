@@ -5,6 +5,11 @@
 FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 WORKDIR /app
 
+# cargo-auditable embeds the exact crate list (from Cargo.lock) in the binary, so
+# Syft's SBOM and Trivy's scan of the final image see the Rust dependencies, not
+# just the distroless OS packages. Pinned and --locked like every other build tool.
+RUN cargo install --locked cargo-auditable --version 0.7.8
+
 # Build dependencies first, in their own layer, so code changes don't rebuild them.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs \
@@ -14,7 +19,7 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
 COPY src ./src
 COPY migrations ./migrations
 # touch: make cargo notice main.rs is newer than the dummy build above.
-RUN touch src/main.rs && cargo build --release --locked
+RUN touch src/main.rs && cargo auditable build --release --locked
 
 # --- runtime -----------------------------------------------------------------
 # Distroless: glibc + CA certificates and nothing else. No shell, no package

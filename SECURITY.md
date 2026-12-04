@@ -92,6 +92,5 @@ EOF
 | Placeholder credentials in the history of the original `rust-todo` repo (`todo:todo`, `change-me-in-production`) | Local-dev placeholders; never used anywhere real. Not part of this repo's history. One remains here in `backend/.env.example` (triaged in `.betterleaksignore`). |
 | Key Vault reachable over the public endpoint (with `enable_private_endpoint = false`) | Access still requires Entra auth + RBAC; the private endpoint bills hourly. Flip the flag to close it. Inline `#checkov:skip` reasons in `infra/modules/keyvault`. |
 | Container Apps mTLS is a preview feature | Encrypts app-to-app traffic without managing certificates. If it's withdrawn, the fallback is in [docs/decisions.md](docs/decisions.md#mtls-between-apps). |
-| `chrono` reported unmaintained (RUSTSEC-2026-0543) | Warning, not a vulnerability; no maintained drop-in replacement yet. cargo-audit reports it on every run, so it won't be forgotten. |
 | The cost kill switch's webhook URL is a bearer credential | It's in Terraform state (private storage, Entra-only access), expires after a year, and can only start a runbook that switches the app off. Azure Monitor action groups can't call a runbook any other way. |
 | Neon (outside Azure) holds the data | Free tier, scales to zero like the app. Connection uses TLS with full certificate verification. |

@@ -6,9 +6,9 @@ use axum::{
     extract::{FromRef, FromRequestParts},
     http::request::Parts,
 };
-use chrono::{Duration, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -37,7 +37,8 @@ struct Claims {
 }
 
 pub fn create_jwt(user_id: Uuid, secret: &str) -> Result<String, AppError> {
-    let exp = (Utc::now() + Duration::hours(TOKEN_TTL_HOURS)).timestamp() as usize;
+    let exp =
+        (OffsetDateTime::now_utc() + Duration::hours(TOKEN_TTL_HOURS)).unix_timestamp() as usize;
     let claims = Claims { sub: user_id, exp };
     encode(
         &Header::new(Algorithm::HS256),

@@ -75,6 +75,13 @@ resource "azurerm_automation_runbook" "disable_ingress" {
   })
 
   tags = var.tags
+
+  lifecycle {
+    # Created as PowerShell72, but newer Automation API versions report it as
+    # "PowerShell" (the 7.2 runtime moved to a separate field), so without this
+    # every plan deletes and recreates the runbook.
+    ignore_changes = [runbook_type]
+  }
 }
 
 resource "azurerm_automation_webhook" "budget" {

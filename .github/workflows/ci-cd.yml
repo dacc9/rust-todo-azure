@@ -80,7 +80,13 @@ jobs:
       - name: Scan git history
         # --redact keeps any found secret out of the job log and the SARIF.
         # Triaged false positives are listed by fingerprint in .betterleaksignore.
-        run: betterleaks git --redact --exit-code 1 --report-format sarif --report-path betterleaks.sarif .
+        # --log-opts: the full history of the checked-out commit, not `--all`. The
+        # checkout fetches every branch, so `--all` would fail every PR whenever any
+        # other branch (e.g. the demo branch) holds a finding. Each branch is scanned
+        # in its own PR, and main on every push.
+        run: >-
+          betterleaks git --redact --exit-code 1 --log-opts="--full-history HEAD"
+          --report-format sarif --report-path betterleaks.sarif .
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always() && hashFiles('betterleaks.sarif') != ''
         with:
@@ -158,15 +164,24 @@ jobs:
       - name: Install checkov 3.4.14
         run: pipx install checkov==3.4.14
       - name: checkov (SARIF for code scanning)
-        run: checkov -d infra --framework terraform -o sarif --output-file-path checkov --soft-fail
+        # Drop results with an inline #checkov:skip (SARIF `suppressions`): code scanning
+        # still opens alerts for them, which shows accepted risks as open findings and
+        # blocks merges on their review comments. The skip and its reason are the record,
+        # reviewed in the diff (same as .trivyignore for Trivy).
+        run: |
+          checkov -d infra --framework terraform -o sarif --output-file-path checkov --soft-fail
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            checkov/results_sarif.sarif > checkov/filtered.sarif
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: checkov/results_sarif.sarif
+          sarif_file: checkov/filtered.sarif
           category: checkov
       # Gate: any failed check fails the job. Accepted exceptions live next to the
       # resource as `#checkov:skip=ID:reason`, so they're reviewed in the diff.
       - name: checkov (gate)
         run: checkov -d infra --framework terraform --compact
+      - name: Cost kill switch runbook tests (Azure stubbed)
+        run: pwsh -NoProfile -File infra/modules/cost-killswitch/Disable-AppIngress.Tests.ps1
 
   container:
     name: container (${{ matrix.service }})
@@ -260,7 +275,7 @@ jobs:
   # ------------------------------------------------------- release (main) ----
 
   publish:
-    name: publish (${{ matrix.service }})
+    name: publish # GitHub appends the matrix value, e.g. "publish (backend)"; skipped on PRs it stays "publish"
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [test, secrets, codeql, sca, iac, container, terraform-plan]
     runs-on: ubuntu-latest

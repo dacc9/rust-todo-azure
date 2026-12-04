@@ -1,0 +1,50 @@
+<#
+.SYNOPSIS
+    Cost kill switch: takes the app off the internet by disabling its ingress.
+
+.DESCRIPTION
+    Started by the budget's action group when actual spend reaches 100%. Pay-As-You-Go
+    has no hard spending limit, so this is the closest thing: with no ingress, no
+    request can wake the app, and it stays at zero replicas.
+
+    Does exactly what `az containerapp ingress disable` does: GET the app, drop the
+    ingress, put back the secret references (GET leaves them out), PUT the app.
+    Resume: docs/runbook-teardown.md, "If the cost kill switch fired".
+#>
+param(
+    # Alert payload from the action group. Unused: the action is always the same.
+    [object] $WebhookData
+)
+
+$ErrorActionPreference = 'Stop'
+
+$appId = '${app_id}'
+$path  = "$appId`?api-version=2024-03-01"
+
+# The Automation account's user-assigned identity; its only role lets it read and
+# update container apps in this resource group.
+Connect-AzAccount -Identity -AccountId '${client_id}' | Out-Null
+
+function Invoke-Arm([string] $Method, [string] $Path, [string] $Payload) {
+    $params = @{ Method = $Method; Path = $Path }
+    if ($Payload) { $params.Payload = $Payload }
+    $response = Invoke-AzRestMethod @params
+    if ($response.StatusCode -ge 300) {
+        throw "$Method $Path failed: HTTP $($response.StatusCode) $($response.Content)"
+    }
+    return $response
+}
+
+$app = (Invoke-Arm GET $path).Content | ConvertFrom-Json
+if ($null -eq $app.properties.configuration.ingress) {
+    Write-Output "Ingress is already disabled on $appId; nothing to do."
+    return
+}
+
+$app.properties.configuration.ingress = $null
+$secrets = (Invoke-Arm POST "$appId/listSecrets?api-version=2024-03-01").Content | ConvertFrom-Json
+# Add-Member -Force: works whether GET returned `secrets: null` or no property at all.
+$app.properties.configuration | Add-Member -NotePropertyName secrets -NotePropertyValue @($secrets.value) -Force
+
+$result = Invoke-Arm PUT $path ($app | ConvertTo-Json -Depth 50)
+Write-Output "Ingress disabled on $appId (HTTP $($result.StatusCode))."

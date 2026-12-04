@@ -61,6 +61,15 @@ module "app" {
   tags                       = local.tags
 }
 
+module "cost_killswitch" {
+  source              = "../../modules/cost-killswitch"
+  name_suffix         = local.suffix
+  location            = local.location
+  resource_group_name = var.resource_group_name
+  app_id              = module.app.frontend_id
+  tags                = local.tags
+}
+
 # --- Guardrails: Azure Policy (built-in definitions, assigned to this RG) ---
 # Terraform + checkov catch mistakes in code; policy catches anything that reaches
 # Azure another way (portal click, az CLI, a different pipeline).
@@ -121,6 +130,16 @@ resource "azurerm_consumption_budget_resource_group" "this" {
     operator       = "GreaterThan"
     threshold_type = "Forecasted" # warns before the money is spent, not after
     contact_emails = [var.budget_alert_email]
+  }
+
+  # Actually spent the whole budget: take the app off the internet (cost kill switch).
+  notification {
+    enabled        = true
+    threshold      = 100
+    operator       = "GreaterThanOrEqualTo"
+    threshold_type = "Actual"
+    contact_emails = [var.budget_alert_email]
+    contact_groups = [module.cost_killswitch.action_group_id]
   }
 
   lifecycle {

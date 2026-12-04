@@ -193,3 +193,41 @@ resource "azurerm_role_assignment" "deploy_state" {
   principal_id         = azuread_service_principal.deploy.object_id
   principal_type       = "ServicePrincipal"
 }
+
+# --- Cost kill switch identity ------------------------------------------------
+# Used by the Automation runbook that disables the frontend's ingress when the budget
+# is spent (infra/modules/cost-killswitch). Created here rather than by CI because
+# the deploy identity can only grant the two Key Vault roles (condition above).
+resource "azurerm_user_assigned_identity" "killswitch" {
+  name                = "id-rusttodo-killswitch"
+  location            = data.azurerm_resource_group.app.location
+  resource_group_name = data.azurerm_resource_group.app.name
+  tags                = { project = "portfolio", managed_by = "terraform" } # `project` is required by policy
+}
+
+# Only what disabling ingress needs: read the app, read its secret references (the
+# PUT has to send them back), write the app, and the environment join check that
+# every container app PUT performs. No delete, nothing outside Container Apps.
+resource "azurerm_role_definition" "killswitch" {
+  name        = "rusttodo-cost-killswitch"
+  scope       = data.azurerm_resource_group.app.id
+  description = "Lets the cost kill switch disable Container App ingress."
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/containerApps/listSecrets/action",
+      "Microsoft.App/managedEnvironments/join/action",
+    ]
+  }
+
+  assignable_scopes = [data.azurerm_resource_group.app.id]
+}
+
+resource "azurerm_role_assignment" "killswitch" {
+  scope              = data.azurerm_resource_group.app.id
+  role_definition_id = azurerm_role_definition.killswitch.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.killswitch.principal_id
+  principal_type     = "ServicePrincipal"
+}

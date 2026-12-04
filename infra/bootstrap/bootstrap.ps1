@@ -21,7 +21,7 @@ $Me = az ad signed-in-user show --query id -o tsv
 Write-Host '==> Registering resource providers'
 foreach ($ns in 'Microsoft.App', 'Microsoft.OperationalInsights', 'Microsoft.Insights', 'Microsoft.KeyVault',
                 'Microsoft.Network', 'Microsoft.ManagedIdentity', 'Microsoft.Storage', 'Microsoft.Consumption',
-                'Microsoft.PolicyInsights') {
+                'Microsoft.PolicyInsights', 'Microsoft.Automation') {
     az provider register --namespace $ns --output none
 }
 

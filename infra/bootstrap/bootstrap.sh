@@ -20,7 +20,7 @@ ME="$(az ad signed-in-user show --query id -o tsv)"
 echo "==> Registering resource providers (Terraform runs with registration disabled)"
 for ns in Microsoft.App Microsoft.OperationalInsights Microsoft.Insights Microsoft.KeyVault \
           Microsoft.Network Microsoft.ManagedIdentity Microsoft.Storage Microsoft.Consumption \
-          Microsoft.PolicyInsights; do
+          Microsoft.PolicyInsights Microsoft.Automation; do
   az provider register --namespace "$ns" --output none
 done
 

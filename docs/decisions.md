@@ -144,6 +144,26 @@ runners are ephemeral, free for public repos, and isolated per job.
 - **frontend:** `nginx-unprivileged` on 8080 as UID 101, with `apk upgrade` at build time, because even the latest base image lags behind Alpine's fixes.
 - **Builds:** `trunk --offline`, so nothing is downloaded that isn't pinned.
 
+### Cost kill switch
+Pay-As-You-Go subscriptions can't have a spending limit, and a budget on its own only sends
+email. So at 100% of *actual* spend, the budget triggers an action group, which starts
+`Disable-AppIngress`: a PowerShell runbook in Azure Automation. It does what
+`az containerapp ingress disable` does. The frontend is the only public entry point, so with no
+ingress no request can wake the app, and it stays at zero replicas.
+
+- **Its identity** is a user-assigned one with a custom role: read and write container apps, read
+  their secret *references*, nothing else. It's created in the human-applied identity layer,
+  because the deploy identity can't grant roles.
+- **The trigger is a webhook**, whose URL is a bearer credential. It's stored in Terraform state
+  (encrypted storage, Entra-only access) and expires after a year (`webhook_expiry`). It can only
+  start this one runbook, which can only switch the app off. Azure Monitor calls it over the
+  public endpoint, which is why the Automation account keeps local auth and public access
+  (`CKV2_AZURE_24`, skipped inline).
+- **Limits:** Azure's cost data lags by up to about a day, so this is a near-cap, not a hard cap.
+  It switches the app off; it doesn't delete anything.
+- **Tested** with Azure stubbed out (`Disable-AppIngress.Tests.ps1`, run in CI): ingress removed
+  and secret references kept, nothing sent when already off, and HTTP errors fail the run.
+
 ## Account
 
 ### Pay-As-You-Go subscription in a university tenant

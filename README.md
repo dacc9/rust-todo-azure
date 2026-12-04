@@ -91,7 +91,7 @@ environment.
 | Container escape impact | non-root users, distroless backend (no shell), pinned base digests | `*/Containerfile` | — |
 | Secret exposure at runtime | Key Vault references via managed identity; vault in RBAC mode, purge protection, audit logs to Log Analytics | `infra/modules/{app,keyvault}` | — |
 | Plaintext traffic | HTTPS only at ingress; mTLS between apps; Postgres `sslmode=verify-full` | Container Apps env, Key Vault secret | — |
-| Runaway cost | $5 budget alert (actual and forecast); scale to zero, max 2 replicas; Log Analytics daily cap | `infra/envs/dev`, `infra/modules` | — |
+| Runaway cost | $5 budget: alerts at 50% actual and 100% forecast; at 100% actual a **kill switch** (PowerShell runbook) takes the app off the internet. Scale to zero, max 2 replicas, Log Analytics daily cap | `infra/envs/dev`, `infra/modules/cost-killswitch` | spend reaching the budget (with Azure's billing delay) |
 
 ## Cost
 
@@ -103,13 +103,15 @@ Designed to run at about **$0/month** on a Pay-As-You-Go subscription:
 | Log Analytics | 30-day retention is included; a 0.1 GB/day cap stops a log storm |
 | Key Vault (Standard) | billed per 10,000 operations; this app makes a handful |
 | Storage (Terraform state) | a few KB |
-| VNet, NSGs, Azure Policy, budget | free |
+| VNet, NSGs, Azure Policy, budget, action group | free |
+| Azure Automation (kill switch) | the first 500 job minutes a month are free; the runbook only runs if the budget is spent |
 | Neon Postgres | free tier |
 | ghcr.io, GitHub Actions | free for public repos |
 
 `enable_private_endpoint = true` adds hourly charges for the private endpoint and the VNet-integrated
 environment. The budget alert fires at 50% actual spend and at 100% forecasted spend, so a
-mistake shows up before the money is gone.
+mistake shows up before the money is gone. Pay-As-You-Go has no hard spending limit, so at 100%
+actual spend a [cost kill switch](docs/decisions.md#cost-kill-switch) disables the frontend's ingress.
 
 ## Setup
 

@@ -35,7 +35,7 @@ terraform destroy    # review: container apps, environment, Key Vault, Log Analy
 ```bash
 cd ../../bootstrap/identity
 terraform init -backend-config=../../envs/dev/backend.hcl
-terraform destroy    # 2 app registrations + service principals, role assignments, the custom plan role
+terraform destroy    # 2 app registrations + service principals, role assignments, custom roles, the kill switch identity
 ```
 
 Deleted app registrations sit in Entra's "Deleted applications" for 30 days. They have no credentials
@@ -71,6 +71,23 @@ az keyvault list-deleted --query '[].name' -o tsv                 # the vault, u
 
 Check **Cost Management → Cost analysis** a day or two later. Usage is reported with a delay, so a
 small charge for the last day is normal.
+
+## If the cost kill switch fired
+
+The budget reached $5 of actual spend, and the runbook disabled the frontend's ingress. You'll
+have the budget email; the public URL returns 404.
+
+1. **Find out why** before turning the app back on: **Cost Management → Cost analysis**, grouped by resource.
+2. **Check the run:** Automation account `aa-rusttodo-dev` → Jobs, or
+   `az automation job list -g rg-rusttodo-dev --automation-account-name aa-rusttodo-dev -o table`.
+3. **Resume** (same URL as before):
+   ```bash
+   az containerapp ingress enable -g rg-rusttodo-dev -n frontend --type external --target-port 8080 --transport auto
+   ```
+   A deploy also re-enables it, because Terraform defines the ingress.
+
+The budget resets on the 1st of the month. If you resume before then and costs keep coming, the
+switch won't fire again that month: Azure sends each budget notification once per period.
 
 ## Moving to another subscription or tenant
 

@@ -1,0 +1,4 @@
+# Payment provider settings.
+[payment_provider]
+endpoint = "https://api.payments.example.com/v2"
+api_key = "fG89xySH3e0B3s4xADjF6nB74VSrCMQBoVOpruE7"

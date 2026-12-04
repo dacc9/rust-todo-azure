@@ -167,6 +167,8 @@ jobs:
       # resource as `#checkov:skip=ID:reason`, so they're reviewed in the diff.
       - name: checkov (gate)
         run: checkov -d infra --framework terraform --compact
+      - name: Cost kill switch runbook tests (Azure stubbed)
+        run: pwsh -NoProfile -File infra/modules/cost-killswitch/Disable-AppIngress.Tests.ps1
 
   container:
     name: container (${{ matrix.service }})

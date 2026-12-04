@@ -164,10 +164,17 @@ jobs:
       - name: Install checkov 3.4.14
         run: pipx install checkov==3.4.14
       - name: checkov (SARIF for code scanning)
-        run: checkov -d infra --framework terraform -o sarif --output-file-path checkov --soft-fail
+        # Drop results with an inline #checkov:skip (SARIF `suppressions`): code scanning
+        # still opens alerts for them, which shows accepted risks as open findings and
+        # blocks merges on their review comments. The skip and its reason are the record,
+        # reviewed in the diff (same as .trivyignore for Trivy).
+        run: |
+          checkov -d infra --framework terraform -o sarif --output-file-path checkov --soft-fail
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' \
+            checkov/results_sarif.sarif > checkov/filtered.sarif
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: checkov/results_sarif.sarif
+          sarif_file: checkov/filtered.sarif
           category: checkov
       # Gate: any failed check fails the job. Accepted exceptions live next to the
       # resource as `#checkov:skip=ID:reason`, so they're reviewed in the diff.

@@ -5,4 +5,12 @@
 #   # Fixed upstream in 1.2.3; remove once the base image ships it. Reviewed 2026-12-03.
 #   CVE-2026-12345
 #
-# No entries yet.
+# libssl3t64 in the distroless cc base image (backend). Not reachable: the backend
+# binary links only libc, libm and libgcc_s (TLS is rustls, no OpenSSL crate in the
+# dependency graph), and the image has no shell or other program that could load
+# libssl. Both CVEs are in OpenSSL's QUIC code. Fixed in Debian 3.5.10-1~deb13u1, but
+# distroless hasn't rebuilt the image yet. exp: makes Trivy fail again on that date,
+# by when Dependabot should have bumped the digest. Reviewed 2026-12-04.
+CVE-2026-107494 exp:2026-12-31
+# Same package and reasoning as above (QUIC memory-leak DoS).
+CVE-2026-124709 exp:2026-12-31

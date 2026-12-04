@@ -252,6 +252,10 @@ output "frontend_fqdn" {
   value = azurerm_container_app.frontend.ingress[0].fqdn
 }
 
+output "frontend_id" {
+  value = azurerm_container_app.frontend.id
+}
+
 output "environment_name" {
   value = azurerm_container_app_environment.this.name
 }

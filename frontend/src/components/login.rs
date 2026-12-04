@@ -44,7 +44,7 @@ pub fn login(props: &LoginProps) -> Html {
 
     html! {
         <div class="auth-form">
-            <h2>{ "Zdravo" }</h2>
+            <h2>{ "Login" }</h2>
             <form onsubmit={onsubmit}>
                 <input ref={username_ref} type="text" placeholder="Username" required=true />
                 <input ref={password_ref} type="password" placeholder="Password" required=true />

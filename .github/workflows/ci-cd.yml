@@ -399,8 +399,13 @@ jobs:
       - name: Smoke test
         id: smoke
         # Apps scale to zero, so the first request includes a cold start: retry.
+        # The FQDN comes from Azure, not `terraform output`: when an apply turns ingress
+        # back on (after a pause or the kill switch), the output still holds the null
+        # the plan computed while ingress was off.
         run: |
-          url="$(terraform -chdir="$TF_DIR" output -raw frontend_url)"
+          fqdn="$(az containerapp show -g "$RG" -n frontend --query properties.configuration.ingress.fqdn -o tsv)"
+          test -n "$fqdn" || { echo "frontend has no ingress"; exit 1; }
+          url="https://$fqdn"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           curl -fsS -o /dev/null --retry 12 --retry-delay 10 --retry-all-errors "$url/"
           # 401 proves the whole path: frontend -> nginx proxy -> backend -> auth.

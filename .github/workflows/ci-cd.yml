@@ -268,7 +268,7 @@ jobs:
   # ------------------------------------------------------- release (main) ----
 
   publish:
-    name: publish (${{ matrix.service }})
+    name: publish # GitHub appends the matrix value, e.g. "publish (backend)"; skipped on PRs it stays "publish"
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [test, secrets, codeql, sca, iac, container, terraform-plan]
     runs-on: ubuntu-latest

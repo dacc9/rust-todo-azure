@@ -80,7 +80,13 @@ jobs:
       - name: Scan git history
         # --redact keeps any found secret out of the job log and the SARIF.
         # Triaged false positives are listed by fingerprint in .betterleaksignore.
-        run: betterleaks git --redact --exit-code 1 --report-format sarif --report-path betterleaks.sarif .
+        # --log-opts: the full history of the checked-out commit, not `--all`. The
+        # checkout fetches every branch, so `--all` would fail every PR whenever any
+        # other branch (e.g. the demo branch) holds a finding. Each branch is scanned
+        # in its own PR, and main on every push.
+        run: >-
+          betterleaks git --redact --exit-code 1 --log-opts="--full-history HEAD"
+          --report-format sarif --report-path betterleaks.sarif .
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always() && hashFiles('betterleaks.sarif') != ''
         with:
